@@ -1,0 +1,141 @@
+<#
+Script: Mass Mail Sender (SAP users)
+Author: Medeu
+Purpose: Массовая персональная рассылка писем пользователям SAP
+Description:
+- Берет логин и email из Excel
+- Подставляет логин в HTML шаблон
+- Отправляет письмо от support mailbox
+- Прикрепляет 2 файла
+#>
+
+# ================= ENVIRONMENT SETTINGS =================
+
+$basePath = "C:\direction\to\your\folder"   # Корневая папка проекта
+$excelPath = "$basePath\users.xlsx"              # Excel файл со списком пользователей
+$htmlPath  = "$basePath\mail.html"               # HTML шаблон письма
+
+# Файлы для вложения
+$file1 = "$basePath\yourfiles.pdf"
+$file2 = "$basePath\yourfiles1.pdf"
+
+# Почта поддержки (от кого отправляем)
+$supportMailbox = "support@company.com"
+
+
+# ================= FILE CHECK =================
+# Проверяем наличие всех необходимых файлов перед запуском
+
+if (!(Test-Path $excelPath)) { Write-Host "users.xlsx не найден"; Read-Host; exit }
+if (!(Test-Path $file1))     { Write-Host "Файл 1 не найден"; Read-Host; exit }
+if (!(Test-Path $file2))     { Write-Host "Файл 2 не найден"; Read-Host; exit }
+if (!(Test-Path $htmlPath))  { Write-Host "mail.html не найден"; Read-Host; exit }
+
+Write-Host "Файлы найдены. Запуск рассылки..."
+
+
+# ================= LOAD HTML TEMPLATE =================
+# Читаем HTML шаблон письма в память
+
+$htmlTemplate = Get-Content $htmlPath -Raw -Encoding UTF8
+
+
+# ================= EXCEL INIT =================
+# Открываем Excel и берем первый лист
+
+$excel = New-Object -ComObject Excel.Application
+$excel.Visible = $false
+
+$workbook = $excel.Workbooks.Open($excelPath)
+$sheet    = $workbook.Sheets.Item(1)
+
+
+# ================= OUTLOOK INIT =================
+# Подключаемся к Outlook
+
+$outlook = New-Object -ComObject Outlook.Application
+
+
+# ================= COUNTERS =================
+
+$row     = 2      # начинаем со 2 строки (1 строка = заголовки)
+$success = 0      # успешно отправлено
+$failed  = 0      # ошибки
+
+
+# ================= MAIN LOOP =================
+# Читаем Excel пока есть логин в колонке A
+
+while ($sheet.Cells.Item($row,1).Text -ne "") {
+
+    try {
+
+        # --- Чтение данных из Excel ---
+        $login = $sheet.Cells.Item($row,1).Text.Trim()
+        $email = $sheet.Cells.Item($row,2).Text.Trim()
+
+        # --- Подстановка логина в HTML ---
+        # LOGIN_PLACEHOLDER должен быть в mail.html
+        $personalizedHtml = $htmlTemplate -replace "LOGIN_PLACEHOLDER", $login
+
+        # --- Создание письма ---
+        $mail = $outlook.CreateItem(0)
+
+        $mail.To      = $email
+        $mail.Subject = "Обновление системы СУО 2.0"
+
+        # Отправка от support mailbox (нужны права Send As или Send on behalf)
+        $mail.SentOnBehalfOfName = $supportMailbox
+
+        # HTML тело письма
+        $mail.HTMLBody = $personalizedHtml
+
+        # --- Вложения ---
+        $mail.Attachments.Add($file1) | Out-Null
+        $mail.Attachments.Add($file2) | Out-Null
+
+        # --- Отправка ---
+        $mail.Send()
+        # Для теста можно заменить:
+        # $mail.Display()
+
+        Write-Host "OK: $email"
+        $success++
+
+        # --- Очистка COM объекта письма ---
+        [System.Runtime.Interopservices.Marshal]::ReleaseComObject($mail) | Out-Null
+        $mail = $null
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+
+        # Пауза чтобы Outlook не улетел в блокировку
+        Start-Sleep -Seconds 3
+    }
+    catch {
+        Write-Host "ERROR: $email"
+        $failed++
+    }
+
+    $row++
+}
+
+
+# ================= CLEANUP =================
+# Закрываем Excel и освобождаем память
+
+$workbook.Close($false)
+$excel.Quit()
+
+[System.Runtime.Interopservices.Marshal]::ReleaseComObject($sheet)    | Out-Null
+[System.Runtime.Interopservices.Marshal]::ReleaseComObject($workbook) | Out-Null
+[System.Runtime.Interopservices.Marshal]::ReleaseComObject($excel)    | Out-Null
+
+
+# ================= RESULT =================
+
+Write-Host "======================"
+Write-Host "Отправлено: $success"
+Write-Host "Ошибок: $failed"
+Write-Host "ГОТОВО"
+
+Read-Host "Нажмите Enter для выхода"
